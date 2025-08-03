@@ -128,12 +128,30 @@ dmypy.json
 # Pyre type checker
 .pyre/
 
-# SQLite databases
+# ===============================================
+# 🚨 BANCOS DE DADOS - CRÍTICO PARA GITHUB
+# ===============================================
+# SQLite databases (GRANDE DEMAIS PARA GITHUB!)
 *.db
 *.sqlite
 *.sqlite3
 database.db
 test.db
+# Qualquer arquivo de banco
+*.sql-journal
+*.db-journal
+*.db-wal
+*.db-shm
+
+# ===============================================
+# 📁 CACHE E ARQUIVOS TEMPORÁRIOS
+# ===============================================
+# Python cache
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
 
 # VS Code
 .vscode/
@@ -145,6 +163,8 @@ test.db
 # Temporary files
 *.tmp
 *.temp
+*.bak
+*.backup
 ~*
 
 # OS generated files
@@ -156,6 +176,9 @@ test.db
 ehthumbs.db
 Thumbs.db
 
+# ===============================================
+# 🔧 ARQUIVOS DE DESENVOLVIMENTO
+# ===============================================
 # FastAPI specific
 *.pid
 
@@ -167,10 +190,6 @@ logs/
 config.local.py
 settings.local.py
 
-# Backup files
-*.bak
-*.backup
-
 # Test files generated
 test_*.py.bak
 *_test_output.txt
@@ -179,7 +198,7 @@ test_*.py.bak
 performance_*.txt
 benchmark_*.json
 
-# SQL batch files (if not needed in repo)
+# SQL batch files (gerados automaticamente)
 batch_*.sql
 populate_*.sql
 
@@ -195,6 +214,9 @@ htmlcov/
 .env.development
 .env.test
 
+# ===============================================
+# 📦 PACOTES E DEPENDÊNCIAS
+# ===============================================
 # Node modules (if using frontend)
 node_modules/
 npm-debug.log*
@@ -208,10 +230,11 @@ yarn-error.log*
 # Python virtual environments
 venv*/
 virtualenv*/
+.venv/
 
-# Jupyter notebook checkpoints
-.ipynb_checkpoints/
-
+# ===============================================
+# 💻 SISTEMA OPERACIONAL
+# ===============================================
 # Mac specific
 .AppleDouble
 .LSOverride
@@ -227,3 +250,14 @@ $RECYCLE.BIN/
 .directory
 .Trash-*
 .nfs*
+
+# ===============================================
+# 🎯 ESPECÍFICOS DESTE PROJETO
+# ===============================================
+# Scripts de população de dados grandes
+execute_sql_batch.py
+test_performance*.py
+test_db_performance.py
+
+# Arquivos de documentação grandes
+OTIMIZACAO_COMPLETA.md
