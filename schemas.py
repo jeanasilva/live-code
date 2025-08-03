@@ -22,7 +22,7 @@ class UserResponse(UserBase):
     class Config:
         from_attributes = True
 
-# Schemas para Post
+# Schemas para Post (definidos antes para evitar referência circular)
 class PostBase(BaseModel):
     title: str
     content: str
@@ -34,12 +34,33 @@ class PostUpdate(BaseModel):
     title: Optional[str] = None
     content: Optional[str] = None
 
+# Versão simples do PostResponse sem author para evitar referência circular  
+class PostSimple(PostBase):
+    id: int
+    user_id: int
+    created_at: datetime
+    updated_at: datetime
+    likes_count: Optional[int] = 0
+
+    class Config:
+        from_attributes = True
+
+# Schema com relacionamentos para User
+class UserWithRelationships(UserResponse):
+    total_posts: int
+    total_likes_received: int
+    total_likes_given: int
+    posts: List[PostSimple] = []
+    likes_given: List['LikeResponse'] = []
+
+    class Config:
+        from_attributes = True
+
 class PostResponse(PostBase):
     id: int
     user_id: int
     created_at: datetime
     updated_at: datetime
-    author: UserResponse
     likes_count: Optional[int] = 0
 
     class Config:
@@ -68,3 +89,35 @@ class UserWithPosts(UserResponse):
 
 class PostWithLikes(PostResponse):
     likes: List[LikeResponse] = []
+
+# Schema completo do usuário com posts e likes
+class UserWithPostsAndLikes(UserResponse):
+    total_posts: int
+    total_likes_received: int
+    total_likes_given: int
+    posts: List[PostResponse] = []
+    likes_given: List[LikeResponse] = []
+    
+    class Config:
+        from_attributes = True
+
+# Novos schemas para estatísticas detalhadas
+class UserDetailedStats(BaseModel):
+    id: int
+    username: str
+    email: str
+    created_at: datetime
+    updated_at: datetime
+    total_posts: int
+    total_likes_received: int
+    total_likes_given: int
+    posts_with_likes: List[PostResponse] = []
+    recent_likes_given: List[LikeResponse] = []
+    
+    class Config:
+        from_attributes = True
+
+# Resolver referências forward para evitar problemas de importação
+UserWithRelationships.model_rebuild()
+UserWithPostsAndLikes.model_rebuild()
+UserDetailedStats.model_rebuild()
