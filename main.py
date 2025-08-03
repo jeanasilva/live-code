@@ -110,61 +110,176 @@ async def get_users_paginated(
         "has_prev": has_prev
     }
 
-@app.get("/users/with-relationships", response_model=List[UserWithRelationships])
+@app.get("/users/with-relationships")
 async def get_users_with_relationships(
-    limit: int = Query(10, ge=1, le=50, description="Número máximo de usuários"),
+    page: int = Query(1, ge=1, description="Número da página"),
+    per_page: int = Query(10, ge=1, le=50, description="Usuários por página"),
+    include_posts: bool = Query(True, description="Incluir posts dos usuários"),
+    include_likes: bool = Query(True, description="Incluir likes dados pelos usuários"),
+    posts_limit: int = Query(5, ge=1, le=1000, description="Limite de posts por usuário"),
+    likes_limit: int = Query(5, ge=1, le=1000, description="Limite de likes por usuário"),
     db: Session = Depends(get_db)
 ):
-    """Lista usuários com suas postagens e likes - limitado para performance"""
-    users = db.query(User).limit(limit).all()
+    """Lista usuários com suas postagens e likes - OTIMIZADO com paginação e queries eficientes"""
     
+    # Calcular offset
+    offset = (page - 1) * per_page
+    
+    # Buscar usuários com paginação
+    users_query = db.query(User).offset(offset).limit(per_page)
+    users = users_query.all()
+    
+    if not users:
+        return {
+            "items": [],
+            "total": 0,
+            "page": page,
+            "per_page": per_page,
+            "pages": 0,
+            "has_next": False,
+            "has_prev": False
+        }
+    
+    user_ids = [user.id for user in users]
+    
+    # Query otimizada para estatísticas de todos os usuários de uma vez
+    posts_stats = db.query(
+        Post.user_id,
+        func.count(Post.id).label('total_posts')
+    ).filter(Post.user_id.in_(user_ids)).group_by(Post.user_id).all()
+    
+    likes_received_stats = db.query(
+        Post.user_id,
+        func.count(Like.id).label('total_likes_received')
+    ).join(Like, Post.id == Like.post_id)\
+     .filter(Post.user_id.in_(user_ids))\
+     .group_by(Post.user_id).all()
+    
+    likes_given_stats = db.query(
+        Like.user_id,
+        func.count(Like.id).label('total_likes_given')
+    ).filter(Like.user_id.in_(user_ids)).group_by(Like.user_id).all()
+    
+    # Converter para dicionários para acesso rápido
+    posts_stats_dict = {stat.user_id: stat.total_posts for stat in posts_stats}
+    likes_received_dict = {stat.user_id: stat.total_likes_received for stat in likes_received_stats}
+    likes_given_dict = {stat.user_id: stat.total_likes_given for stat in likes_given_stats}
+    
+    # Buscar posts em batch se solicitado
+    posts_dict = {}
+    if include_posts:
+        posts_query = db.query(Post)\
+            .filter(Post.user_id.in_(user_ids))\
+            .order_by(Post.user_id, desc(Post.created_at))
+        
+        # Usar window function para limitar posts por usuário de forma eficiente
+        from sqlalchemy import text
+        posts_with_row_num = db.execute(text(f"""
+            SELECT p.*, 
+                   ROW_NUMBER() OVER (PARTITION BY p.user_id ORDER BY p.created_at DESC) as rn
+            FROM posts p 
+            WHERE p.user_id IN ({','.join(map(str, user_ids))})
+        """)).fetchall()
+        
+        # Extrair IDs dos posts para buscar likes em batch
+        post_ids = [post_row.id for post_row in posts_with_row_num if post_row.rn <= posts_limit]
+        
+        # Buscar contagem de likes para todos os posts de uma vez
+        likes_counts_query = db.query(
+            Like.post_id,
+            func.count(Like.id).label('likes_count')
+        ).filter(Like.post_id.in_(post_ids)).group_by(Like.post_id).all()
+        
+        # Converter para dicionário para acesso rápido
+        likes_counts_dict = {row.post_id: row.likes_count for row in likes_counts_query}
+        
+        # Filtrar apenas os posts dentro do limite e organizar por usuário
+        for post_row in posts_with_row_num:
+            if post_row.rn <= posts_limit:
+                user_id = post_row.user_id
+                if user_id not in posts_dict:
+                    posts_dict[user_id] = []
+                
+                posts_dict[user_id].append({
+                    'id': post_row.id,
+                    'title': post_row.title,
+                    'content': post_row.content,
+                    'user_id': post_row.user_id,
+                    'created_at': post_row.created_at,
+                    'updated_at': post_row.updated_at,
+                    'likes_count': likes_counts_dict.get(post_row.id, 0)
+                })
+    
+    # Buscar likes dados em batch se solicitado
+    likes_dict = {}
+    if include_likes:
+        likes_with_row_num = db.execute(text(f"""
+            SELECT l.*, u.username, u.email, u.created_at as user_created_at, u.updated_at as user_updated_at,
+                   ROW_NUMBER() OVER (PARTITION BY l.user_id ORDER BY l.created_at DESC) as rn
+            FROM likes l 
+            JOIN users u ON l.user_id = u.id
+            WHERE l.user_id IN ({','.join(map(str, user_ids))})
+        """)).fetchall()
+        
+        for like_row in likes_with_row_num:
+            if like_row.rn <= likes_limit:
+                user_id = like_row.user_id
+                if user_id not in likes_dict:
+                    likes_dict[user_id] = []
+                
+                likes_dict[user_id].append({
+                    'id': like_row.id,
+                    'user_id': like_row.user_id,
+                    'post_id': like_row.post_id,
+                    'created_at': like_row.created_at,
+                    'user': {
+                        'id': like_row.user_id,
+                        'username': like_row.username,
+                        'email': like_row.email,
+                        'created_at': like_row.user_created_at,
+                        'updated_at': like_row.user_updated_at
+                    }
+                })
+    
+    # Montar resultado final
     result = []
     for user in users:
-        # Estatísticas do usuário
-        total_posts = db.query(Post).filter(Post.user_id == user.id).count()
-        total_likes_received = db.query(Like).join(Post).filter(Post.user_id == user.id).count()
-        total_likes_given = db.query(Like).filter(Like.user_id == user.id).count()
-        
-        # Posts recentes (limitados)
-        posts = db.query(Post)\
-            .filter(Post.user_id == user.id)\
-            .order_by(desc(Post.created_at))\
-            .limit(5)\
-            .all()
-        
-        for post in posts:
-            post.likes_count = len(post.likes)
-        
-        # Likes dados recentes (limitados)
-        likes_given = db.query(Like)\
-            .filter(Like.user_id == user.id)\
-            .order_by(desc(Like.created_at))\
-            .limit(5)\
-            .all()
-        
-        user_with_rel = UserWithRelationships(
-            id=user.id,
-            username=user.username,
-            email=user.email,
-            created_at=user.created_at,
-            updated_at=user.updated_at,
-            total_posts=total_posts,
-            total_likes_received=total_likes_received,
-            total_likes_given=total_likes_given,
-            posts=[PostSimple(
-                id=post.id,
-                title=post.title,
-                content=post.content,
-                user_id=post.user_id,
-                created_at=post.created_at,
-                updated_at=post.updated_at,
-                likes_count=post.likes_count
-            ) for post in posts],
-            likes_given=likes_given
-        )
-        result.append(user_with_rel)
+        user_data = {
+            "id": user.id,
+            "username": user.username,
+            "email": user.email,
+            "created_at": user.created_at,
+            "updated_at": user.updated_at,
+            "total_posts": posts_stats_dict.get(user.id, 0),
+            "total_likes_received": likes_received_dict.get(user.id, 0),
+            "total_likes_given": likes_given_dict.get(user.id, 0),
+            "posts": posts_dict.get(user.id, []) if include_posts else [],
+            "likes_given": likes_dict.get(user.id, []) if include_likes else []
+        }
+        result.append(user_data)
     
-    return result
+    # Calcular informações de paginação
+    total_users = db.query(User).count()
+    pages = (total_users + per_page - 1) // per_page
+    has_next = page < pages
+    has_prev = page > 1
+    
+    return {
+        "items": result,
+        "total": total_users,
+        "page": page,
+        "per_page": per_page,
+        "pages": pages,
+        "has_next": has_next,
+        "has_prev": has_prev,
+        "performance_info": {
+            "users_returned": len(result),
+            "include_posts": include_posts,
+            "include_likes": include_likes,
+            "posts_per_user": posts_limit,
+            "likes_per_user": likes_limit
+        }
+    }
 
 @app.get("/users/{user_id}", response_model=UserWithRelationships)
 async def get_user(user_id: int, db: Session = Depends(get_db)):
